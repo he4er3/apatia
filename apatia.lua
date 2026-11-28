@@ -34,6 +34,7 @@ local Core = {
         "freestanding"
     },
     fonts = {
+        intro = render.load_font("Arial", 42, "ab"),
         small = render.load_font("Verdana", 9, "o"),
         pixel = render.load_font("Verdana", 10, "o"),
         verdana = render.load_font("Verdana", 12, "a"),
@@ -331,6 +332,7 @@ end, true)
 Menu.home.ds_btn = groups.home.banner:button("\a5865F2FF\f<discord>\r  Join Discord", function()
     panorama.SteamOverlayAPI.OpenExternalBrowserURL("https://discord.gg")
 end, true)
+Menu.home.brand_mark = groups.home.banner:label("\aAEB8C8FFA\r")
 
 -- Statistics
 local stats_data = db.apatia_stats or { loads = 0, streak = 1, last_day = 0, kills = 0, deaths = 0, avoided = 0, time = 0 }
@@ -1853,15 +1855,22 @@ function Visuals:render_watermark()
     local pos = vector(Menu.hidden.wm_x:get(), Menu.hidden.wm_y:get())
 
     if style == "Chrome" then
-        local label = string.format("APATIA [BETA]  •  %s  •  KD %s (%s)  •  %d ms  •  %s", user, kd, match_record, ping, time_str)
+        local label = string.format("%s  •  KD %s (%s)  •  %d ms  •  %s", user, kd, match_record, ping, time_str)
+        local brand = "A  APATIA"
+        local bsz = render.measure_text(Core.fonts.consolas_bold, nil, brand)
         local sz = render.measure_text(Core.fonts.consolas_sm, nil, label)
         local sc = render.screen_size()
         local padding = Menu.visuals.wm_padding:get()
-        local w, h = sz.x + 18, 24
+        local w, h = bsz.x + sz.x + 34, 28
         local x = clamp(sc.x * 0.46 + 2 + padding, 4, math.max(4, sc.x - w - 4))
         local p = DragSystem:handle("wm_drag", vector(x, 12), vector(w, h))
         Menu.hidden.wm_x:set(p.x); Menu.hidden.wm_y:set(p.y)
-        render.text(Core.fonts.consolas_sm, vector(p.x + 9, p.y + 6), color(155, 145, 220, 255), nil, label)
+        render.shadow(p, p + vector(w, h), color(0, 0, 0, 115), 18, 0, 4)
+        render.rect(p, p + vector(w, h), color(13, 16, 22, 225), 4)
+        render.rect_outline(p, p + vector(w, h), color(92, 105, 124, 180), 1, 4)
+        render.gradient(vector(p.x + 1, p.y), vector(p.x + w - 1, p.y + 2), color(190, 202, 218, 220), color(72, 86, 105, 150), color(190, 202, 218, 220), color(72, 86, 105, 150))
+        render.text(Core.fonts.consolas_bold, vector(p.x + 9, p.y + 8), color(190, 202, 218, 255), nil, brand)
+        render.text(Core.fonts.consolas_sm, vector(p.x + 18 + bsz.x, p.y + 8), color(225, 230, 238, 245), nil, label)
     elseif style == "Compact" then
         local info = string.format("apatia  /  %s  /  KD %s (%s)  /  %d ms  /  %s", user, kd, match_record, ping, time_str)
         local sz = render.measure_text(Core.fonts.consolas_sm, nil, info)
@@ -2019,7 +2028,7 @@ function Visuals:render_keybinds()
     render.rect_outline(p, p + vector(w, h), color(35, 42, 56, math.floor(200 * self.kb_panel)), 1, 4)
     render.gradient(vector(p.x + 1, p.y), vector(p.x + w - 1, p.y + 2), color(acc.r, acc.g, acc.b, pa), color(acc.r, acc.g, acc.b, math.floor(pa * 0.4)), color(acc.r, acc.g, acc.b, pa), color(acc.r, acc.g, acc.b, math.floor(pa * 0.4)))
 
-    local htxt = ui.get_icon("keyboard") .. "  KEYBINDS"
+    local htxt = "A  APATIA  /  BINDS"
     local count_txt = tostring(#rows)
     render.text(Core.fonts.consolas_sm, vector(p.x + 9, p.y + 6), color(240, 244, 250, pa), nil, htxt)
     local count_w = render.measure_text(Core.fonts.consolas_sm, nil, count_txt).x
@@ -2491,7 +2500,7 @@ function Visuals:update_world()
         end
     end
 
-    -- Grenade Radius & Dust2 Ball ESP
+    -- Grenade Radius
     if Menu.visuals.grenade_rad:get() and lp then
         if Menu.visuals.gr_molly:get() then
             local mc = Menu.visuals.gr_molly_col:get()
@@ -3052,12 +3061,29 @@ end
 --  EVENTS REGISTRATION
 -- ======================================================================
 local session_start = globals.realtime
+local intro_started = globals.realtime
 local base_minutes = stats_data.time or 0
 local last_saved_min = 0
 
 events.render:set(function()
     sidebar_anim:animate()
     pui.sidebar(sidebar_anim:get_animated_text(), "sparkles")
+
+    -- Short APATIA chrome signature on startup.
+    local intro_t = globals.realtime - intro_started
+    if intro_t < 2.15 then
+        local fade_in = math.min(1, intro_t / 0.35)
+        local fade_out = math.min(1, math.max(0, (2.15 - intro_t) / 0.55))
+        local alpha = math.floor(220 * fade_in * fade_out)
+        local sc = render.screen_size()
+        local cx, cy = sc.x * 0.5, sc.y * 0.5
+        local mark = "A"
+        local msz = render.measure_text(Core.fonts.intro, nil, mark)
+        local word = "A P A T I A"
+        local wsz = render.measure_text(Core.fonts.consolas_bold, nil, word)
+        render.text(Core.fonts.intro, vector(cx - msz.x * 0.5, cy - 48), color(190, 201, 216, alpha), nil, mark)
+        render.text(Core.fonts.consolas_bold, vector(cx - wsz.x * 0.5, cy + 10), color(218, 225, 235, alpha), nil, word)
+    end
 
     Visuals:render_watermark()
     Visuals:render_center_indicator()
