@@ -3074,8 +3074,6 @@ function Misc:createmove(cmd)
             cmd.in_duck = true
         end
     end
-
-    end
 end
 -- ======================================================================
 --  EVENTS REGISTRATION
