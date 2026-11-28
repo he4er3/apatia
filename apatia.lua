@@ -401,7 +401,7 @@ local DEFAULT_CFG = {
     ["Menu.aa.states.air.override"] = true, ["Menu.aa.states.air.yaw_mode"] = "L/R",
     ["Menu.aa.states.air.yaw_left"] = -5, ["Menu.aa.states.air.yaw_right"] = 5,
     ["Menu.aa.states.air.modifier"] = "Center", ["Menu.aa.states.air.mod_offset"] = 5,
-    ["Menu.visuals.island"] = false, ["Menu.visuals.watermark"] = false,
+    ["Menu.visuals.watermark"] = false,
     ["Menu.visuals.center_ind"] = false, ["Menu.visuals.keybinds"] = false,
     ["Menu.visuals.aspect"] = true, ["Menu.visuals.asp_val"] = 66,
     ["Menu.visuals.log_mode"] = { "Console" },
@@ -820,10 +820,9 @@ Menu.aa.warmup_aa = groups.antiaim.other_r:switch("Modify on Warmup", false):dep
 -- ======================================================================
 --  VISUALS TAB
 -- ======================================================================
-Menu.visuals.island = groups.visuals.hud:switch("Dynamic Island", true)
 Menu.visuals.watermark = groups.visuals.hud:switch("Watermark", true)
 local wm_gear = Menu.visuals.watermark:create()
-Menu.visuals.wm_style = wm_gear:combo("Style", { "Aethletic", "Compact", "Glass", "Desync" })
+Menu.visuals.wm_style = wm_gear:combo("Style", { "Chrome", "Compact", "Glass", "Desync" })
 Menu.visuals.wm_grad1 = wm_gear:color_picker("Accent 1", color(154, 150, 219))
 Menu.visuals.wm_grad2 = wm_gear:color_picker("Accent 2", color(220, 220, 255))
 Menu.visuals.wm_padding = wm_gear:slider("Watermark Padding", -300, 300, 0, 1, "px")
@@ -944,7 +943,6 @@ Menu.visuals.fg_vignette = fg_gear:switch("Vignette", true)
 Menu.visuals.keep_transp = groups.visuals.world:switch("Keep Model Transparency", false)
 Menu.visuals.dis_radar = groups.visuals.world:switch("Disable Radar", false)
 Menu.visuals.dyn_cam = groups.visuals.world:switch("Dynamic Camera", false)
-Menu.visuals.ball_esp = groups.visuals.world:switch("de_dust Ball ESP", false)
 -- ======================================================================
 --  MISC TAB
 -- ======================================================================
@@ -987,13 +985,6 @@ Menu.misc.trashtalk = groups.misc.extras:switch("Trash Talk", false)
 local tt_gear = Menu.misc.trashtalk:create()
 Menu.misc.tt_mode = tt_gear:combo("Mode", { "Mixed", "Classic", "Promo" })
 
-Menu.misc.nickname = groups.misc.extras:switch("Nickname", false)
-local nk_gear = Menu.misc.nickname:create()
-Menu.misc.nk_mode = nk_gear:combo("Mode", { "Hidden Name Stealer", "ESP Nickname Breaker" })
-Menu.misc.nk_delay = nk_gear:slider("Steal Delay", 1, 10, 2, 1, "s")
-
-Menu.misc.teammates_aim = groups.misc.extras:switch("Teammates Aimbot", false)
-Menu.misc.ball_aim = groups.misc.extras:switch("de_dust Ball Aimbot", false)
 
 Menu.misc.fix_fps = groups.misc.extras:button("\f<wrench> Fix FPS Stutters", function()
     utils.console_exec("clear; cl_clearhinthistory; r_cleardecals; snd_async_flush")
@@ -1811,160 +1802,13 @@ function AAEngine:createmove(cmd)
     }
 end
 -- ======================================================================
---  VISUALS ENGINE (Island, Native Watermark, Center Indicator, Native Keybinds)
+--  APATIA VISUALS ENGINE (Watermark, Center Indicator, Keybinds)
 -- ======================================================================
 local Visuals = {
-    island = {
-        w = 0, h = 0, alpha = 0, glow = 0,
-        icon_alpha = 0, icon_slide = 15,
-        icons = { dt = 0, md = 0, hc = 0, osaa = 0, fs = 0 },
-        queue = {}, active = {}, last_origin = nil,
-        phase = 0, load_time = 0, init = false
-    },
     ci = { sx = nil, gx = nil, gy = 0, px = nil, py = 0 },
     kb_anim = {},
     kb_panel = 0
 }
-
-function Visuals:push_island(id, title, msg, icon, dur)
-    if not Menu.visuals.island:get() then return end
-    local text = (icon and (ui.get_icon(icon) .. "  ") or "") .. title .. (msg ~= "" and ("  " .. msg) or "")
-    for _, v in ipairs(self.island.active) do
-        if v.id == id then
-            v.text = text
-            v.start = globals.realtime * 1000
-            v.duration = (dur or 2) * 1000
-            return
-        end
-    end
-    for _, v in ipairs(self.island.queue) do
-        if v.id == id then
-            v.text = text
-            return
-        end
-    end
-    table.insert(self.island.queue, { id = id, text = text, start = 0, duration = (dur or 2) * 1000, y_off = -12, op = 0 })
-end
-
-function Visuals:render_island()
-    local st = self.island
-    local now = globals.realtime * 1000
-    if not st.init then
-        st.load_time = now
-        st.init = true
-        return
-    end
-
-    local enabled = Menu.visuals.island:get()
-    if enabled and st.phase == 0 then
-        st.phase = 1
-        st.load_time = now
-    end
-
-    if st.phase == 1 then
-        if now - st.load_time >= 1400 then st.phase = 4 end
-    end
-
-    local lp = entity.get_local_player()
-    if lp and lp:is_alive() then
-        local org = lp:get_origin()
-        if enabled and st.phase >= 4 and st.last_origin and org:dist(st.last_origin) > 64 then
-            self:push_island("lc", "LagComp", "Broken", "link", 2)
-        end
-        st.last_origin = org
-    end
-
-    if not enabled then
-        st.active = {}
-        st.queue = {}
-    else
-        while not (#st.active >= 3) and #st.queue > 0 do
-           local item = table.remove(st.queue, 1)
-            item.start = now
-            table.insert(st.active, item)
-        end
-    end
-
-    for i = #st.active, 1, -1 do
-        if now - st.active[i].start > st.active[i].duration then
-            table.remove(st.active, i)
-        end
-    end
-
-    local mode = #st.active > 0 and "notify" or "normal"
-    local tw = enabled and 148 or 0
-    local th = enabled and 28 or 0
-
-    if enabled and mode == "notify" and st.phase >= 4 then
-        th = 28 + (#st.active - 1) * 18
-        for _, v in ipairs(st.active) do
-            tw = math.max(tw, render.measure_text(Core.fonts.consolas_sm, nil, v.text).x + 28)
-        end
-    end
-
-    st.w = smooth_lerp(st.w, tw, 18)
-    st.h = smooth_lerp(st.h, th, 18)
-    st.alpha = smooth_lerp(st.alpha, enabled and 1 or 0, 10)
-    st.glow = smooth_lerp(st.glow, (enabled and st.phase >= 4) and 1 or 0, 8)
-    st.icon_alpha = smooth_lerp(st.icon_alpha, (mode == "normal" and enabled and st.phase >= 4) and 1 or 0, 12)
-    st.icon_slide = smooth_lerp(st.icon_slide, (mode == "normal" and enabled and st.phase >= 4) and 0 or 12, 10)
-
-    if not (st.alpha >= 0.01) or not (st.w >= 2) then return end
-
-    local cx = render.screen_size().x * 0.5
-    local y0 = 14
-    local p1 = vector(cx - st.w * 0.5, y0)
-    local p2 = vector(cx + st.w * 0.5, y0 + st.h)
-    local acc = ui.get_style("Link Active")
-    local act_txt = ui.get_style("Active Text")
-    local dis_txt = ui.get_style("Disabled Text")
-    local a255 = math.floor(255 * st.alpha)
-
-    if st.glow > 0.01 then
-        render.shadow(p1, p2, color(acc.r, acc.g, acc.b, math.floor(135 * st.alpha * st.glow)), 55, 0, 14)
-    end
-    render.rect(p1, p2, color(18, 20, 26, math.floor(175 * st.alpha)), 14)
-    render.blur(p1, p2, 0.7, a255, 14)
-    render.rect_outline(p1, p2, color(acc.r, acc.g, acc.b, math.floor(115 * st.alpha)), 1, 14)
-
-    render.push_clip_rect(p1, p2)
-    local mid_y = y0 + 14
-    if not (st.phase >= 4) then
-        local wtxt = "Welcome " .. common.get_username()
-        local wsz = render.measure_text(Core.fonts.consolas_sm, nil, wtxt)
-        render.text(Core.fonts.consolas_sm, vector(cx - wsz.x * 0.5, mid_y - wsz.y * 0.5), color(act_txt.r, act_txt.g, act_txt.b, a255), nil, wtxt)
-    elseif mode == "notify" then
-        for i, v in ipairs(st.active) do
-            v.y_off = smooth_lerp(v.y_off, 0, 14)
-            v.op = smooth_lerp(v.op, 1, 14)
-            local ny = mid_y + (i - 1) * 18
-            local nsz = render.measure_text(Core.fonts.consolas_sm, nil, v.text)
-            render.text(Core.fonts.consolas_sm, vector(cx - nsz.x * 0.5, ny - nsz.y * 0.5 + v.y_off), color(act_txt.r, act_txt.g, act_txt.b, math.floor(a255 * v.op)), nil, v.text)
-        end
-    elseif st.icon_alpha > 0.01 then
-        local list = {
-            { k = "dt", on = get_ref_value(Core.refs.rage.doubletap), ic = ui.get_icon("circle-nodes") },
-            { k = "md", on = is_bind_active(Core.refs.rage.min_dmg), ic = ui.get_icon("binary-slash") },
-            { k = "hc", on = is_bind_active(Core.refs.rage.hit_chance), ic = ui.get_icon("bolt") },
-            { k = "osaa", on = get_ref_value(Core.refs.rage.hideshots), ic = ui.get_icon("code-compare") },
-            { k = "fs", on = Menu.aa.enable:get() and Menu.aa.freestanding:get(), ic = ui.get_icon("code-pull-request") }
-        }
-        local start_x = cx - (#list - 1) * 24 * 0.5
-        for i, item in ipairs(list) do
-            st.icons[item.k] = smooth_lerp(st.icons[item.k], item.on and 1 or 0, 15)
-            local t = st.icons[item.k]
-            local isz = render.measure_text(Core.fonts.icon, nil, item.ic)
-            local col = color(
-                math.floor(dis_txt.r + (act_txt.r - dis_txt.r) * t),
-                math.floor(dis_txt.g + (act_txt.g - dis_txt.g) * t),
-                math.floor(dis_txt.b + (act_txt.b - dis_txt.b) * t),
-                math.floor((dis_txt.a + (act_txt.a - dis_txt.a) * t) * st.icon_alpha * st.alpha)
-            )
-            render.text(Core.fonts.icon, vector(start_x + (i - 1) * 24 - isz.x * 0.5, mid_y - isz.y * 0.5 + st.icon_slide), col, nil, item.ic)
-        end
-    end
-    render.pop_clip_rect()
-end
 
 local function get_match_scoreboard_stats()
     local lp = entity.get_local_player()
@@ -2008,7 +1852,7 @@ function Visuals:render_watermark()
     local match_record = string.format("%d/%d", match_kills, match_deaths)
     local pos = vector(Menu.hidden.wm_x:get(), Menu.hidden.wm_y:get())
 
-    if style == "Aethletic" then
+    if style == "Chrome" then
         local label = string.format("APATIA [BETA]  •  %s  •  KD %s (%s)  •  %d ms  •  %s", user, kd, match_record, ping, time_str)
         local sz = render.measure_text(Core.fonts.consolas_sm, nil, label)
         local sc = render.screen_size()
@@ -2243,7 +2087,7 @@ function Visuals:render_netgraph()
         end
     end
 end
--- Hysteria-style logger, adapted to Neverlose events and Apatia controls.
+-- APATIA event logger, adapted to Neverlose events.
 local Logger = {
     list = {},
     stack = {},
@@ -2665,17 +2509,6 @@ function Visuals:update_world()
         end
     end
 
-    if Menu.visuals.ball_esp:get() then
-        entity.get_entities(nil, true, function(e)
-            if e:get_model_name() == "props/de_dust/hr_dust/dust_soccerball/dust_soccer_ball001.mdl" then
-                local sp = render.world_to_screen(e:get_origin() + vector(0, 0, 18))
-                if sp then
-                    render.text(Core.fonts.consolas_sm, sp, color(255, 255, 255, 255), "c", e:is_visible() and "Ball HIT" or "Ball")
-                end
-                return true
-            end
-        end)
-    end
 end
 -- Atmosphere (Glow Particles + Fog)
 local Atmosphere = {
@@ -3075,7 +2908,7 @@ function AIPeek:render()
     render.text(Core.fonts.consolas_sm, vector(p.x + 10, p.y + 5), color(255, 255, 255, a), nil, txt)
 end
 -- ======================================================================
---  MISC ENGINE (Jumpscout, Super Toss, Movement, Clantag, Trash Talk, Nickname)
+--  APATIA MISC ENGINE (Jumpscout, Super Toss, Movement, Clantag, Trash Talk)
 -- ======================================================================
 local Misc = {
     ct_last = "",
@@ -3103,10 +2936,6 @@ local Misc = {
         "cant hit apatia aa",
         "apatia lua superior"
     },
-    nick_orig = nil,
-    nick_saved = false,
-    nick_state = 0,
-    nick_t = 0
 }
 
 function Misc:run_clantag()
@@ -3123,45 +2952,6 @@ function Misc:run_clantag()
     if tag ~= self.ct_last then
         common.set_clan_tag(tag)
         self.ct_last = tag
-    end
-end
-
-function Misc:run_nickname()
-    if not globals.is_in_game or not Menu.misc.nickname:get() then
-        if self.nick_state ~= 0 and self.nick_saved and self.nick_orig then
-            common.set_name(self.nick_orig)
-        end
-        self.nick_state = 0
-        self.nick_saved = false
-        return
-    end
-    local lp = entity.get_local_player()
-    if not lp then return end
-    local now = common.get_unixtime()
-    if self.nick_state == 0 then
-        local nm = lp:get_name()
-        if nm and nm ~= "" and not self.nick_saved then
-            self.nick_orig = nm
-            self.nick_saved = true
-        end
-        common.set_name("\n" .. string.rep(string.char(128, 191), 4))
-        self.nick_state = 1
-        self.nick_t = now
-    elseif self.nick_state == 1 and now >= self.nick_t + 2 then
-        common.set_name("\n")
-        self.nick_state = 2
-    elseif self.nick_state == 2 then
-        if Menu.misc.nk_mode:get() == "ESP Nickname Breaker" then
-            common.set_name(("\n"):rep(80) .. ("W"):rep(800))
-        elseif now % Menu.misc.nk_delay:get() == 0 then
-            local ent = entity.get(utils.random_int(1, globals.max_players), false)
-            if ent and ent ~= lp then
-                local ename = ent:get_name()
-                if ename and ename ~= "" then
-                    common.set_name(ename .. "\226\128\139")
-                end
-            end
-        end
     end
 end
 
@@ -3256,14 +3046,6 @@ function Misc:createmove(cmd)
         end
     end
 
-    if Menu.misc.ball_aim:get() then
-        entity.get_entities(nil, true, function(e)
-            if e:get_model_name() == "props/de_dust/hr_dust/dust_soccerball/dust_soccer_ball001.mdl" and e:is_visible() then
-                local dir = (e:get_origin() - lp:get_eye_position()):normalized()
-                cmd.view_angles = vector(-math.deg(math.asin(dir.z)), math.deg(math.atan2(dir.y, dir.x)), 0)
-                return true
-            end
-        end)
     end
 end
 -- ======================================================================
@@ -3277,7 +3059,6 @@ events.render:set(function()
     sidebar_anim:animate()
     pui.sidebar(sidebar_anim:get_animated_text(), "sparkles")
 
-    Visuals:render_island()
     Visuals:render_watermark()
     Visuals:render_center_indicator()
     Visuals:render_keybinds()
@@ -3321,7 +3102,6 @@ events.createmove:set(function(cmd)
     local max_t = Menu.misc.max_ticks:get() and Menu.misc.max_ticks_val:get() or 16
     cvar.sv_maxusrcmdprocessticks:int(max_t)
     cvar.sv_maxunlag:float(Menu.misc.fake_latency:get() and 0.4 or 0.2, true)
-    cvar.mp_teammates_are_enemies:int(Menu.misc.teammates_aim:get() and 1 or 0)
     utils.console_exec(Menu.visuals.dis_radar:get() and "cl_drawhud_force_radar -1" or "cl_drawhud_force_radar 0")
 
     if DragSystem.block_input then
@@ -3368,7 +3148,6 @@ end)
 
 events.net_update_end:set(function()
     Misc:run_clantag()
-    Misc:run_nickname()
 end)
 
 events.aim_fire:set(function(e)
@@ -3489,7 +3268,6 @@ events.player_death:set(function(e)
     end
     if att == lp and vic and vic ~= lp then
         match_stats.kills = match_stats.kills + 1
-        Visuals:push_island("kill_" .. (vic:get_name() or ""), "Kill", vic:get_name() or "", "skull", 2)
         if not vic:is_bot() then
             stats_data.kills = (stats_data.kills or 0) + 1
             Menu.home.stat_kills:name("\v\f<skull>  \rKills: \v" .. stats_data.kills)
