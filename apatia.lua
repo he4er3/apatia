@@ -1838,6 +1838,11 @@ function Visuals:render_watermark()
     if ok_name and type(name_result) == "string" and name_result ~= "" then steam_name = name_result end
     local user = steam_name or common.get_username() or "user"
     local initial = string.upper(string.sub(user, 1, 1))
+    local avatar = nil
+    pcall(function()
+        local lp = entity.get_local_player()
+        if lp then avatar = lp:get_steam_avatar() end
+    end)
     local fps = math.floor(1 / math.max(0.001, globals.absoluteframetime))
     local nc = utils.net_channel()
     local latency = nc and nc.latency or 0
@@ -1859,9 +1864,10 @@ function Visuals:render_watermark()
         local brand = "A  APATIA"
         local bsz = render.measure_text(Core.fonts.consolas_bold, nil, brand)
         local sz = render.measure_text(Core.fonts.consolas_sm, nil, label)
+        local avatar_pad = avatar and 25 or 0
         local sc = render.screen_size()
         local padding = Menu.visuals.wm_padding:get()
-        local w, h = bsz.x + sz.x + 34, 28
+        local w, h = bsz.x + sz.x + 34 + avatar_pad, 28
         local x = clamp(sc.x * 0.46 + 2 + padding, 4, math.max(4, sc.x - w - 4))
         local p = DragSystem:handle("wm_drag", vector(x, 12), vector(w, h))
         Menu.hidden.wm_x:set(p.x); Menu.hidden.wm_y:set(p.y)
@@ -1869,8 +1875,13 @@ function Visuals:render_watermark()
         render.rect(p, p + vector(w, h), color(13, 16, 22, 225), 4)
         render.rect_outline(p, p + vector(w, h), color(92, 105, 124, 180), 1, 4)
         render.gradient(vector(p.x + 1, p.y), vector(p.x + w - 1, p.y + 2), color(190, 202, 218, 220), color(72, 86, 105, 150), color(190, 202, 218, 220), color(72, 86, 105, 150))
-        render.text(Core.fonts.consolas_bold, vector(p.x + 9, p.y + 8), color(190, 202, 218, 255), nil, brand)
-        render.text(Core.fonts.consolas_sm, vector(p.x + 18 + bsz.x, p.y + 8), color(225, 230, 238, 245), nil, label)
+        local text_x = p.x + 9
+        if avatar then
+            render.texture(avatar, vector(p.x + 5, p.y + 4), vector(20, 20), color(255, 255, 255, 255))
+            text_x = p.x + 31
+        end
+        render.text(Core.fonts.consolas_bold, vector(text_x, p.y + 8), color(190, 202, 218, 255), nil, brand)
+        render.text(Core.fonts.consolas_sm, vector(text_x + bsz.x + 9, p.y + 8), color(225, 230, 238, 245), nil, label)
     elseif style == "Compact" then
         local info = string.format("apatia  /  %s  /  KD %s (%s)  /  %d ms  /  %s", user, kd, match_record, ping, time_str)
         local sz = render.measure_text(Core.fonts.consolas_sm, nil, info)
@@ -2117,8 +2128,10 @@ function Logger:push(event, text, col)
         print_raw("\a" .. hex .. "apatia > \aFFFFFFFF" .. tostring(text))
     end
     if Menu.visuals.log_mode:get("Screen") then
+        local tags = { hit = "HIT", miss = "MISS", harm = "HURT", damage = "DMG", purchase = "BUY", info = "INFO" }
         table.insert(self.list, 1, {
             event = event,
+            tag = tags[event] or string.upper(tostring(event or "INFO")),
             text = tostring(text),
             color = col,
             time = globals.realtime,
@@ -2228,7 +2241,8 @@ function Visuals:render_logs()
         local a255 = math.floor(255 * alpha)
         if a255 > 4 then
             local tw = render.measure_text(Core.fonts.consolas_sm, nil, item.text).x
-            local w, h = tw + 26, 22
+            local tag_w = render.measure_text(Core.fonts.consolas_bold, nil, item.tag).x + 12
+            local w, h = tw + tag_w + 34, 26
             local px = cx - w * 0.5
             if i == 1 then
                 local p = DragSystem:handle("logs_drag", vector(px, cy), vector(w, h))
@@ -2237,9 +2251,15 @@ function Visuals:render_logs()
                 Menu.hidden.logs_x:set(px + w * 0.5)
                 Menu.hidden.logs_y:set(cy)
             end
-            draw_glass(px, cy, w, h, acc, a255, 6)
-            render.circle(vector(px + 10, cy + h * 0.5), color(item.color.r, item.color.g, item.color.b, a255), 3.5, 0, 1)
-            render.text(Core.fonts.consolas_sm, vector(px + 18, cy + 5), color(255, 255, 255, a255), nil, item.text)
+            render.shadow(vector(px, cy), vector(px + w, cy + h), color(0, 0, 0, math.floor(110 * alpha)), 16, 0, 5)
+            render.rect(vector(px, cy), vector(px + w, cy + h), color(12, 15, 21, math.floor(225 * alpha)), 5)
+            render.rect_outline(vector(px, cy), vector(px + w, cy + h), color(65, 76, 92, math.floor(180 * alpha)), 1, 5)
+            render.rect(vector(px + 1, cy + 1), vector(px + 2, cy + h - 1), color(item.color.r, item.color.g, item.color.b, a255), 1)
+            render.rect(vector(px + 7, cy + 5), vector(px + 7 + tag_w, cy + 21), color(item.color.r, item.color.g, item.color.b, math.floor(35 * alpha)), 3)
+            render.text(Core.fonts.consolas_bold, vector(px + 13, cy + 8), color(item.color.r, item.color.g, item.color.b, a255), nil, item.tag)
+            render.text(Core.fonts.consolas_sm, vector(px + 17 + tag_w, cy + 8), color(235, 239, 246, a255), nil, item.text)
+            local progress = math.max(0, math.min(1, (3.2 - age) / 3.2))
+            render.rect(vector(px + 6, cy + h - 2), vector(px + 6 + (w - 12) * progress, cy + h - 1), color(item.color.r, item.color.g, item.color.b, math.floor(175 * alpha)), 1)
             cy = cy + h + 6
         end
     end
