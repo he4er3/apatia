@@ -579,7 +579,7 @@ local function apply_aa_preset()
         Menu.aa.ext_roll:set(85)
         Menu.aa.side_yaw:set(true)
         Menu.aa.res_breaker:set(true)
-    elseif p == "Maximum Unhittable" then
+    elseif p == "Maximum Defensive" then
         g.yaw_left:set(-42)
         g.yaw_right:set(46)
         g.yaw_rand:set(12)
@@ -996,8 +996,6 @@ local AAEngine = {
     ground_ticks = 0,
     hurt_tick = 0,
     okak_tick = 0,
-    unh_next = 0,
-    unh_hits = 0,
     react_until = 0,
     react_count = 0,
     react_last = 0,
@@ -1091,20 +1089,6 @@ function AAEngine:is_hittable(lp)
                     local eye = en:get_eye_position()
                     if eye and utils.trace_line(eye, head, en).fraction > 0.95 then
                         return true
-                    end
-                end
-                local w_ok = (info.weapon_type == 5 and Menu.aa.unh_weapons:get("Snipers")) or (info.weapon_type == 1 and Menu.aa.unh_weapons:get("Pistols"))
-                if w_ok and w:get_weapon_reload() == -1 then
-                    local res = en:get_resource()
-                    local en_head = en:get_hitbox_position(4)
-                    if res and en_head then
-                        local ticks = math.max(5, to_ticks(res.m_iPing * (not (res.m_iPing > 10) and 2 or 1.75) / 1000))
-                        local v = lp.m_vecVelocity
-                        local pred = vector(head.x + v.x * globals.tickinterval * ticks, head.y + v.y * globals.tickinterval * ticks, head.z)
-                        local dmg, tr = utils.trace_bullet(en, en_head, pred)
-                        if dmg and dmg > 0 and tr and tr.entity and tr.entity:get_classname() ~= "CWorld" then
-                            return true
-                        end
                     end
                 end
             end
