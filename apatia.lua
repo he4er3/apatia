@@ -816,10 +816,8 @@ Menu.aa.warmup_aa = groups.antiaim.other_r:switch("Modify on Warmup", false):dep
 -- ======================================================================
 Menu.visuals.watermark = groups.visuals.hud:switch("Watermark", true)
 local wm_gear = Menu.visuals.watermark:create()
-Menu.visuals.wm_style = wm_gear:combo("Style", { "Chrome", "Compact", "Glass", "Desync" })
-Menu.visuals.wm_grad1 = wm_gear:color_picker("Accent 1", color(154, 150, 219))
-Menu.visuals.wm_grad2 = wm_gear:color_picker("Accent 2", color(220, 220, 255))
-Menu.visuals.wm_padding = wm_gear:slider("Watermark Padding", -300, 300, 0, 1, "px")
+Menu.visuals.wm_grad1 = wm_gear:color_picker("Chrome Accent", color(154, 150, 219))
+Menu.visuals.wm_grad2 = wm_gear:color_picker("Highlight", color(220, 220, 255))
 
 Menu.visuals.center_ind = groups.visuals.hud:switch("Crosshair Indicator", true)
 local ci_gear = Menu.visuals.center_ind:create()
