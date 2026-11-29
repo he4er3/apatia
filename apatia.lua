@@ -525,7 +525,7 @@ local is_aa_other = { { Menu.aa.enable, true }, { Menu.aa.tab, "Other" } }
 local AA_PRESET_NAMES = {
     "Balanced Jitter",
     "Aggressive Jitter",
-    "Maximum Unhittable",
+    "Maximum Defensive",
     "Roll-Fix Safe"
 }
 
@@ -540,7 +540,6 @@ local function apply_aa_preset()
     Menu.aa.avoid_backstab:set(true)
     Menu.aa.sh_conditions:set({ "Standing", "Crouched", "Air & Crouched", "Distance", "Knife / Taser" })
     Menu.aa.on_use:set(true)
-    Menu.aa.unhittable:set(true)
     Menu.aa.shot_react:set(true)
     Menu.aa.roll_lock:set(rlock)
 
@@ -580,7 +579,7 @@ local function apply_aa_preset()
         Menu.aa.ext_roll:set(85)
         Menu.aa.side_yaw:set(true)
         Menu.aa.res_breaker:set(true)
-    elseif p == "Maximum Unhittable" then
+    elseif p == "Maximum Defensive" then
         g.yaw_left:set(-42)
         g.yaw_right:set(46)
         g.yaw_rand:set(12)
@@ -673,13 +672,6 @@ Menu.aa.sh_conditions = groups.antiaim.builder:selectable("Safe Head", {
     "Standing", "Crouched", "Air & Crouched", "Distance", "Knife / Taser"
 }):depend(unpack(is_aa_builder))
 -- 3. Anti-Aim Other Section
-Menu.aa.unhittable = groups.antiaim.other_l:switch("Unhittable Exploit", false):depend(unpack(is_aa_other))
-local unh_gear = Menu.aa.unhittable:create()
-Menu.aa.unh_weapons = unh_gear:selectable("Enemy Weapons", { "Snipers", "Pistols" })
-Menu.aa.unh_weapons:set({ "Snipers", "Pistols" })
-Menu.aa.unh_air = unh_gear:switch("Only Moving or Air", false)
-Menu.aa.unh_cd = unh_gear:slider("Cooldown", 2, 20, 5, 1, "x")
-
 Menu.aa.ext_angles = groups.antiaim.other_l:switch("Extended Angles", false):depend(unpack(is_aa_other))
 local ext_gear = Menu.aa.ext_angles:create()
 Menu.aa.ext_mode = ext_gear:combo("Active", { "DT off", "Always", "When hittable" })
@@ -1002,8 +994,6 @@ local AAEngine = {
     ground_ticks = 0,
     hurt_tick = 0,
     okak_tick = 0,
-    unh_next = 0,
-    unh_hits = 0,
     react_until = 0,
     react_count = 0,
     react_last = 0,
@@ -1097,20 +1087,6 @@ function AAEngine:is_hittable(lp)
                     local eye = en:get_eye_position()
                     if eye and utils.trace_line(eye, head, en).fraction > 0.95 then
                         return true
-                    end
-                end
-                local w_ok = (info.weapon_type == 5 and Menu.aa.unh_weapons:get("Snipers")) or (info.weapon_type == 1 and Menu.aa.unh_weapons:get("Pistols"))
-                if w_ok and w:get_weapon_reload() == -1 then
-                    local res = en:get_resource()
-                    local en_head = en:get_hitbox_position(4)
-                    if res and en_head then
-                        local ticks = math.max(5, to_ticks(res.m_iPing * (not (res.m_iPing > 10) and 2 or 1.75) / 1000))
-                        local v = lp.m_vecVelocity
-                        local pred = vector(head.x + v.x * globals.tickinterval * ticks, head.y + v.y * globals.tickinterval * ticks, head.z)
-                        local dmg, tr = utils.trace_bullet(en, en_head, pred)
-                        if dmg and dmg > 0 and tr and tr.entity and tr.entity:get_classname() ~= "CWorld" then
-                            return true
-                        end
                     end
                 end
             end
@@ -1740,22 +1716,6 @@ function AAEngine:createmove(cmd)
         end
     end
 
-
-    if Menu.aa.unhittable:get() and get_ref_value(Core.refs.rage.doubletap) and rage.exploit:get() == 1 then
-        local air_ok = not Menu.aa.unh_air:get() or (not (self.ground_ticks > 5) and lp.m_vecVelocity:length() >= 100)
-        if air_ok and self:is_hittable(lp) and globals.realtime > self.unh_next then
-            self.unh_hits = self.unh_hits + 1
-            if self.unh_hits >= 2 then
-                self.unh_next = globals.realtime + Menu.aa.unh_cd:get() / 10
-                self.unh_hits = 0
-                rage.exploit:force_teleport()
-                rage.exploit:allow_charge(false)
-            end
-        else
-            self.unh_hits = 0
-            rage.exploit:allow_charge(true)
-        end
-    end
 
     self.wb_active = false
     if Menu.aa.walk_break:get() then
