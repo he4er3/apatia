@@ -525,7 +525,7 @@ local is_aa_other = { { Menu.aa.enable, true }, { Menu.aa.tab, "Other" } }
 local AA_PRESET_NAMES = {
     "Balanced Jitter",
     "Aggressive Jitter",
-    "Maximum Unhittable",
+    "Aggressive Defensive",
     "Roll-Fix Safe"
 }
 
@@ -540,7 +540,6 @@ local function apply_aa_preset()
     Menu.aa.avoid_backstab:set(true)
     Menu.aa.sh_conditions:set({ "Standing", "Crouched", "Air & Crouched", "Distance", "Knife / Taser" })
     Menu.aa.on_use:set(true)
-    Menu.aa.unhittable:set(true)
     Menu.aa.shot_react:set(true)
     Menu.aa.roll_lock:set(rlock)
 
@@ -673,13 +672,6 @@ Menu.aa.sh_conditions = groups.antiaim.builder:selectable("Safe Head", {
     "Standing", "Crouched", "Air & Crouched", "Distance", "Knife / Taser"
 }):depend(unpack(is_aa_builder))
 -- 3. Anti-Aim Other Section
-Menu.aa.unhittable = groups.antiaim.other_l:switch("Unhittable Exploit", false):depend(unpack(is_aa_other))
-local unh_gear = Menu.aa.unhittable:create()
-Menu.aa.unh_weapons = unh_gear:selectable("Enemy Weapons", { "Snipers", "Pistols" })
-Menu.aa.unh_weapons:set({ "Snipers", "Pistols" })
-Menu.aa.unh_air = unh_gear:switch("Only Moving or Air", false)
-Menu.aa.unh_cd = unh_gear:slider("Cooldown", 2, 20, 5, 1, "x")
-
 Menu.aa.ext_angles = groups.antiaim.other_l:switch("Extended Angles", false):depend(unpack(is_aa_other))
 local ext_gear = Menu.aa.ext_angles:create()
 Menu.aa.ext_mode = ext_gear:combo("Active", { "DT off", "Always", "When hittable" })
@@ -1742,21 +1734,6 @@ function AAEngine:createmove(cmd)
         end
     end
 
-    if Menu.aa.unhittable:get() and get_ref_value(Core.refs.rage.doubletap) and rage.exploit:get() == 1 then
-        local air_ok = not Menu.aa.unh_air:get() or (not (self.ground_ticks > 5) and lp.m_vecVelocity:length() >= 100)
-        if air_ok and self:is_hittable(lp) and globals.realtime > self.unh_next then
-            self.unh_hits = self.unh_hits + 1
-            if self.unh_hits >= 2 then
-                self.unh_next = globals.realtime + Menu.aa.unh_cd:get() / 10
-                self.unh_hits = 0
-                rage.exploit:force_teleport()
-                rage.exploit:allow_charge(false)
-            end
-        else
-            self.unh_hits = 0
-            rage.exploit:allow_charge(true)
-        end
-    end
 
     self.wb_active = false
     if Menu.aa.walk_break:get() then
@@ -1831,98 +1808,80 @@ end
 function Visuals:render_watermark()
     if not Menu.visuals.watermark:get() then return end
 
-    local style = Menu.visuals.wm_style:get()
-    local c1, c2 = Menu.visuals.wm_grad1:get(), Menu.visuals.wm_grad2:get()
-    local steam_name = nil
-    local ok_name, name_result = pcall(function() return panorama.MyPersonaAPI.GetName() end)
-    if ok_name and type(name_result) == "string" and name_result ~= "" then steam_name = name_result end
-    local user = steam_name or common.get_username() or "user"
-    local initial = string.upper(string.sub(user, 1, 1))
-    local avatar = nil
+    local user = "user"
+    pcall(function()
+        local n = panorama.MyPersonaAPI.GetName()
+        if type(n) == "string" and n ~= "" then user = n end
+    end)
+    local avatar
     pcall(function()
         local lp = entity.get_local_player()
         if lp then avatar = lp:get_steam_avatar() end
     end)
-    local fps = math.floor(1 / math.max(0.001, globals.absoluteframetime))
+
+    local fps = math.floor(1 / math.max(globals.absoluteframetime or 0.001, 0.001))
     local nc = utils.net_channel()
     local latency = nc and nc.latency or 0
     if type(latency) == "table" then latency = latency.outgoing or latency[1] or 0 end
-    local ping = math.floor((tonumber(latency) or 0) * 1000 + 0.5)
-    local sys_t = common.get_system_time()
-    local time_str = type(sys_t) == "table"
-        and string.format("%02d:%02d", sys_t.hours or 0, sys_t.minutes or 0)
-        or string.format("%02d:%02d", math.floor((common.get_unixtime() % 86400) / 3600), math.floor((common.get_unixtime() % 3600) / 60))
+    local ping = math.max(0, math.floor((tonumber(latency) or 0) * 1000 + 0.5))
+    local kills, deaths = get_match_scoreboard_stats()
+    local kd = string.format("%.2f", kills / math.max(1, deaths))
+    local st = common.get_system_time()
+    local clock = type(st) == "table" and string.format("%02d:%02d", st.hours or 0, st.minutes or 0) or "--:--"
 
-    -- Match KD is calculated from kill/death game events, never from lifetime profile totals.
-    local match_kills, match_deaths = get_match_scoreboard_stats()
-    local kd = string.format("%.2f", match_kills / math.max(1, match_deaths))
-    local match_record = string.format("%d/%d", match_kills, match_deaths)
-    local pos = vector(Menu.hidden.wm_x:get(), Menu.hidden.wm_y:get())
+    local accent = Menu.visuals.wm_grad1:get()
+    local bright = Menu.visuals.wm_grad2:get()
+    local brand = "APATIA"
+    local info = {
+        { "USER", user },
+        { "K/D", kd },
+        { "PING", tostring(ping) .. "ms" },
+        { "FPS", tostring(fps) },
+        { "TIME", clock }
+    }
+    local brand_w = render.measure_text(Core.fonts.consolas_bold, nil, brand).x
+    local total = brand_w + 24 + (avatar and 28 or 0)
+    local widths = {}
+    for i, item in ipairs(info) do
+        local w = render.measure_text(Core.fonts.consolas_sm, nil, item[1]).x
+            + 5 + render.measure_text(Core.fonts.consolas_bold, nil, item[2]).x + 20
+        widths[i] = w
+        total = total + w
+    end
+    local w, h = total + 18, 34
+    local sc = render.screen_size()
+    local fallback = vector(clamp(sc.x - w - 18, 4, sc.x - w - 4), 12)
+    local stored = vector(Menu.hidden.wm_x:get(), Menu.hidden.wm_y:get())
+    if stored.x <= 0 or stored.y <= 0 then stored = fallback end
+    local p = DragSystem:handle("wm_drag", stored, vector(w, h))
+    Menu.hidden.wm_x:set(p.x)
+    Menu.hidden.wm_y:set(p.y)
 
-    if style == "Chrome" then
-        local label = string.format("%s  •  KD %s (%s)  •  %d ms  •  %s", user, kd, match_record, ping, time_str)
-        local brand = "A  APATIA"
-        local bsz = render.measure_text(Core.fonts.consolas_bold, nil, brand)
-        local sz = render.measure_text(Core.fonts.consolas_sm, nil, label)
-        local avatar_pad = avatar and 25 or 0
-        local sc = render.screen_size()
-        local padding = Menu.visuals.wm_padding:get()
-        local w, h = bsz.x + sz.x + 34 + avatar_pad, 28
-        local x = clamp(sc.x * 0.46 + 2 + padding, 4, math.max(4, sc.x - w - 4))
-        local p = DragSystem:handle("wm_drag", vector(x, 12), vector(w, h))
-        Menu.hidden.wm_x:set(p.x); Menu.hidden.wm_y:set(p.y)
-        render.shadow(p, p + vector(w, h), color(0, 0, 0, 115), 18, 0, 4)
-        render.rect(p, p + vector(w, h), color(13, 16, 22, 225), 4)
-        render.rect_outline(p, p + vector(w, h), color(92, 105, 124, 180), 1, 4)
-        render.gradient(vector(p.x + 1, p.y), vector(p.x + w - 1, p.y + 2), color(190, 202, 218, 220), color(72, 86, 105, 150), color(190, 202, 218, 220), color(72, 86, 105, 150))
-        local text_x = p.x + 9
-        if avatar then
-            render.texture(avatar, vector(p.x + 5, p.y + 4), vector(20, 20), color(255, 255, 255, 255))
-            text_x = p.x + 31
+    render.shadow(p, p + vector(w, h), color(0, 0, 0, 155), 22, 0, 6)
+    render.rect(p, p + vector(w, h), color(9, 12, 17, 242), 5)
+    render.rect_outline(p, p + vector(w, h), color(104, 115, 132, 210), 1, 5)
+    render.gradient(vector(p.x + 2, p.y + 1), vector(p.x + w - 2, p.y + 3),
+        color(235, 240, 248, 230), color(75, 88, 106, 170),
+        color(235, 240, 248, 230), color(75, 88, 106, 170))
+    render.rect(vector(p.x + 1, p.y + 5), vector(p.x + 2, p.y + h - 5), accent, 1)
+
+    local x = p.x + 10
+    if avatar then
+        render.texture(avatar, vector(x, p.y + 7), vector(20, 20), color(255, 255, 255, 255))
+        render.rect_outline(vector(x, p.y + 7), vector(x + 20, p.y + 27), color(180, 190, 205, 190), 1, 3)
+        x = x + 27
+    end
+    render.text(Core.fonts.consolas_bold, vector(x, p.y + 11), bright, nil, brand)
+    x = x + brand_w + 12
+    render.rect(vector(x - 6, p.y + 8), vector(x - 5, p.y + 26), color(120, 132, 150, 100), 1)
+    for i, item in ipairs(info) do
+        local lw = render.measure_text(Core.fonts.consolas_sm, nil, item[1]).x
+        render.text(Core.fonts.consolas_sm, vector(x, p.y + 12), color(130, 142, 160, 255), nil, item[1])
+        render.text(Core.fonts.consolas_bold, vector(x + lw + 5, p.y + 11), color(232, 237, 245, 255), nil, item[2])
+        x = x + widths[i]
+        if i < #info then
+            render.rect(vector(x - 9, p.y + 10), vector(x - 8, p.y + 24), color(105, 117, 135, 95), 1)
         end
-        render.text(Core.fonts.consolas_bold, vector(text_x, p.y + 8), color(190, 202, 218, 255), nil, brand)
-        render.text(Core.fonts.consolas_sm, vector(text_x + bsz.x + 9, p.y + 8), color(225, 230, 238, 245), nil, label)
-    elseif style == "Compact" then
-        local info = string.format("apatia  /  %s  /  KD %s (%s)  /  %d ms  /  %s", user, kd, match_record, ping, time_str)
-        local sz = render.measure_text(Core.fonts.consolas_sm, nil, info)
-        local w, h = sz.x + 18, 24
-        local p = DragSystem:handle("wm_drag", pos, vector(w, h))
-        Menu.hidden.wm_x:set(p.x); Menu.hidden.wm_y:set(p.y)
-        render.rect(vector(p.x, p.y + 2), vector(p.x + 2, p.y + h - 2), c1, 1)
-        render.text(Core.fonts.consolas_sm, vector(p.x + 9, p.y + 6), color(238, 241, 248, 255), nil, info)
-    elseif style == "Desync" then
-        local brand = "✦  apatia"
-        local details = string.format("  %s  •  KD %s (%s)  •  %d FPS  •  %d ms  •  %s", user, kd, match_record, fps, ping, time_str)
-        local bsz = render.measure_text(Core.fonts.consolas_sm, nil, brand)
-        local dsz = render.measure_text(Core.fonts.consolas_sm, nil, details)
-        local w, h = bsz.x + dsz.x + 26, 26
-        local p = DragSystem:handle("wm_drag", pos, vector(w, h))
-        Menu.hidden.wm_x:set(p.x); Menu.hidden.wm_y:set(p.y)
-        render.shadow(p, p + vector(w, h), color(0, 0, 0, 145), 22, 0, 5)
-        render.rect(p, p + vector(w, h), color(10, 12, 18, 225), 4)
-        render.gradient(vector(p.x + 1, p.y), vector(p.x + w - 1, p.y + 2), c1, c2, c1, c2)
-        render.rect_outline(p, p + vector(w, h), color(65, 69, 88, 210), 1, 4)
-        render.circle(vector(p.x + 13, p.y + 13), color(c1.r, c1.g, c1.b, 255), 8, 0, 1)
-        render.text(Core.fonts.consolas_sm, vector(p.x + 10, p.y + 7), color(255, 255, 255, 255), nil, initial)
-        render.text(Core.fonts.consolas_sm, vector(p.x + 25, p.y + 7), c1, nil, brand)
-        render.text(Core.fonts.consolas_sm, vector(p.x + 25 + bsz.x, p.y + 7), color(230, 234, 242, 255), nil, details)
-    else
-        local brand = "apatia"
-        local details = string.format("  %s  |  KD %s (%s)  |  %d fps  |  %d ms  |  %s", user, kd, match_record, fps, ping, time_str)
-        local bsz = render.measure_text(Core.fonts.consolas_sm, nil, brand)
-        local dsz = render.measure_text(Core.fonts.consolas_sm, nil, details)
-        local w, h = bsz.x + dsz.x + 32, 30
-        local p = DragSystem:handle("wm_drag", pos, vector(w, h))
-        Menu.hidden.wm_x:set(p.x); Menu.hidden.wm_y:set(p.y)
-        render.shadow(p, p + vector(w, h), color(0, 0, 0, 140), 25, 0, 5)
-        render.blur(p, p + vector(w, h), 0.65, 235, 5)
-        render.rect(p, p + vector(w, h), color(13, 16, 23, 220), 5)
-        render.rect_outline(p, p + vector(w, h), color(40, 46, 61, 220), 1, 5)
-        render.gradient(vector(p.x + 1, p.y), vector(p.x + w - 1, p.y + 2), c1, c2, c1, c2)
-        render.circle(vector(p.x + 15, p.y + 15), color(c1.r, c1.g, c1.b, 255), 9, 0, 1)
-        render.text(Core.fonts.consolas_sm, vector(p.x + 12, p.y + 9), color(255, 255, 255, 255), nil, initial)
-        render.text(Core.fonts.consolas_sm, vector(p.x + 29, p.y + 9), c1, nil, brand)
-        render.text(Core.fonts.consolas_sm, vector(p.x + 29 + bsz.x, p.y + 9), color(230, 234, 242, 255), nil, details)
     end
 end
 
@@ -1977,81 +1936,91 @@ function Visuals:render_center_indicator()
 end
 
 function Visuals:render_keybinds()
-    if not Menu.visuals.keybinds:get() then
+    local enabled = Menu.visuals.keybinds:get()
+    if not enabled then
         self.kb_anim = {}
         self.kb_panel = 0
         return
     end
+
     local binds = ui.get_binds() or {}
     local seen = {}
     for _, b in pairs(binds) do
-        seen[b.name] = true
-        local entry = self.kb_anim[b.name]
+        local name = tostring(b.name or "Bind")
+        seen[name] = true
+        local entry = self.kb_anim[name]
         if not entry then
-            entry = { a = 0, mode = b.mode or 1 }
-            self.kb_anim[b.name] = entry
+            entry = { a = 0, mode = b.mode or 1, active = false }
+            self.kb_anim[name] = entry
         end
         entry.mode = b.mode or entry.mode
-        entry.a = smooth_lerp(entry.a, b.active and 1 or 0, 14)
+        entry.active = b.active == true
+        entry.a = smooth_lerp(entry.a, b.active and 1 or 0, 16)
     end
     for name, entry in pairs(self.kb_anim) do
-        if not seen[name] then
-            entry.a = smooth_lerp(entry.a, 0, 14)
-        end
+        if not seen[name] then entry.a = smooth_lerp(entry.a, 0, 16) end
     end
 
     local rows = {}
     for name, entry in pairs(self.kb_anim) do
-        if entry.a > 0.03 then
-            local mtxt = entry.mode == 2 and "[hold]" or (entry.mode == 1 and "[toggle]" or "[on]")
-            table.insert(rows, { name = name, mode = mtxt, a = entry.a })
+        if entry.a > 0.025 then
+            local mode = entry.mode == 2 and "HOLD" or (entry.mode == 1 and "TOGGLE" or "ON")
+            rows[#rows + 1] = { name = name, mode = mode, a = entry.a, active = entry.active }
+        elseif not seen[name] then
+            self.kb_anim[name] = nil
         end
     end
-    table.sort(rows, function(a, b) return not (a.name >= b.name) end)
+    table.sort(rows, function(a, b) return a.name:lower() < b.name:lower() end)
 
     local open = ui.get_alpha() > 0
-    self.kb_panel = smooth_lerp(self.kb_panel, (#rows > 0 or open) and 1 or 0, 12)
-    if not (self.kb_panel >= 0.02) then return end
+    self.kb_panel = smooth_lerp(self.kb_panel, (#rows > 0 or open) and 1 or 0, 13)
+    if self.kb_panel < 0.02 then return end
 
-    local acc = ui.get_style("Link Active")
-    local pa = math.floor(255 * self.kb_panel)
-    local w = 168
-    for _, r in ipairs(rows) do
-        local nw = render.measure_text(Core.fonts.consolas_sm, nil, r.name).x
-        local mw = render.measure_text(Core.fonts.consolas_sm, nil, r.mode).x
-        w = math.max(w, nw + mw + 34)
+    local acc = Menu.visuals.wm_grad1:get()
+    local alpha = math.floor(245 * self.kb_panel)
+    local w = 194
+    for _, row in ipairs(rows) do
+        local nw = render.measure_text(Core.fonts.consolas_sm, nil, row.name).x
+        local mw = render.measure_text(Core.fonts.consolas_bold, nil, row.mode).x
+        w = math.max(w, nw + mw + 44)
     end
-
-    local header_h = 24
-    local body_h = #rows > 0 and (#rows * 18 + 6) or 0
+    local header_h, row_h = 29, 22
+    local body_h = #rows > 0 and (#rows * row_h + 5) or 0
     local h = header_h + body_h
     local pos = vector(Menu.hidden.kb_x:get(), Menu.hidden.kb_y:get())
+    if pos.x <= 0 or pos.y <= 0 then
+        local sc = render.screen_size()
+        pos = vector(sc.x - w - 22, sc.y * 0.42)
+    end
     local p = DragSystem:handle("kb_drag", pos, vector(w, h))
     Menu.hidden.kb_x:set(p.x)
     Menu.hidden.kb_y:set(p.y)
 
-    render.shadow(p, p + vector(w, h), color(0, 0, 0, math.floor(130 * self.kb_panel)), 25, 0, 4)
-    render.rect(p, p + vector(w, header_h), color(13, 16, 23, math.floor(225 * self.kb_panel)), 4)
-    render.blur(p, p + vector(w, h), 0.6, pa, 4)
-    if body_h > 0 then
-        render.rect(vector(p.x, p.y + header_h), p + vector(w, h), color(16, 20, 28, math.floor(195 * self.kb_panel)), 4)
-    end
-    render.rect_outline(p, p + vector(w, h), color(35, 42, 56, math.floor(200 * self.kb_panel)), 1, 4)
-    render.gradient(vector(p.x + 1, p.y), vector(p.x + w - 1, p.y + 2), color(acc.r, acc.g, acc.b, pa), color(acc.r, acc.g, acc.b, math.floor(pa * 0.4)), color(acc.r, acc.g, acc.b, pa), color(acc.r, acc.g, acc.b, math.floor(pa * 0.4)))
+    render.shadow(p, p + vector(w, h), color(0, 0, 0, math.floor(150 * self.kb_panel)), 22, 0, 6)
+    render.rect(p, p + vector(w, h), color(10, 13, 19, math.floor(238 * self.kb_panel)), 5)
+    render.rect_outline(p, p + vector(w, h), color(91, 103, 121, alpha), 1, 5)
+    render.gradient(vector(p.x + 2, p.y + 1), vector(p.x + w - 2, p.y + 3),
+        color(230, 236, 245, alpha), color(70, 83, 101, math.floor(alpha * 0.65)),
+        color(230, 236, 245, alpha), color(70, 83, 101, math.floor(alpha * 0.65)))
+    render.rect(vector(p.x + 1, p.y + 5), vector(p.x + 2, p.y + header_h - 4), acc, 1)
+    render.text(Core.fonts.consolas_bold, vector(p.x + 11, p.y + 9), color(232, 238, 247, alpha), nil, "A  APATIA")
+    render.text(Core.fonts.consolas_sm, vector(p.x + 100, p.y + 10), color(128, 141, 160, alpha), nil, "KEYBINDS")
+    local count = tostring(#rows)
+    local cw = render.measure_text(Core.fonts.consolas_bold, nil, count).x
+    render.rect(vector(p.x + w - 29, p.y + 7), vector(p.x + w - 9, p.y + 23), color(acc.r, acc.g, acc.b, math.floor(34 * self.kb_panel)), 4)
+    render.text(Core.fonts.consolas_bold, vector(p.x + w - 19 - cw * 0.5, p.y + 9), color(acc.r, acc.g, acc.b, alpha), nil, count)
 
-    local htxt = "A  APATIA  /  BINDS"
-    local count_txt = tostring(#rows)
-    render.text(Core.fonts.consolas_sm, vector(p.x + 9, p.y + 6), color(240, 244, 250, pa), nil, htxt)
-    local count_w = render.measure_text(Core.fonts.consolas_sm, nil, count_txt).x
-    render.text(Core.fonts.consolas_sm, vector(p.x + w - 9 - count_w, p.y + 6), color(acc.r, acc.g, acc.b, pa), nil, count_txt)
-
-    for i, r in ipairs(rows) do
-        local ry = p.y + header_h + 4 + (i - 1) * 18
-        local ra = math.floor(pa * r.a)
-        local slide = (1 - r.a) * 8
-        render.text(Core.fonts.consolas_sm, vector(p.x + 9 - slide, ry), color(235, 238, 245, ra), nil, r.name)
-        local mw = render.measure_text(Core.fonts.consolas_sm, nil, r.mode).x
-        render.text(Core.fonts.consolas_sm, vector(p.x + w - 9 - mw + slide, ry), color(acc.r, acc.g, acc.b, ra), nil, r.mode)
+    for i, row in ipairs(rows) do
+        local y = p.y + header_h + 4 + (i - 1) * row_h
+        local a = math.floor(alpha * row.a)
+        local slide = (1 - row.a) * 10
+        render.rect(vector(p.x + 7, y - 1), vector(p.x + w - 7, y + 18),
+            color(255, 255, 255, math.floor((row.active and 9 or 4) * self.kb_panel)), 3)
+        render.circle(vector(p.x + 15 - slide, y + 8), color(acc.r, acc.g, acc.b, a), 2.5, 0, 1)
+        render.text(Core.fonts.consolas_sm, vector(p.x + 24 - slide, y + 2), color(225, 231, 240, a), nil, row.name)
+        local mw = render.measure_text(Core.fonts.consolas_bold, nil, row.mode).x
+        render.text(Core.fonts.consolas_bold, vector(p.x + w - 13 - mw + slide, y + 2),
+            color(row.active and acc.r or 135, row.active and acc.g or 145, row.active and acc.b or 158, a), nil, row.mode)
     end
 end
 
@@ -2225,42 +2194,55 @@ function Visuals:render_logs()
         for i = #self.logs, 1, -1 do self.logs[i] = nil end
         return
     end
+
     local now = globals.realtime
-    while #self.logs > 0 and now - self.logs[#self.logs].t >= 3.2 do
-        table.remove(self.logs)
+    for i = #self.logs, 1, -1 do
+        local item = self.logs[i]
+        item.age = now - (item.t or now)
+        if item.age >= 3.2 then table.remove(self.logs, i) end
     end
     if #self.logs == 0 then return end
 
-    local acc = ui.get_style("Link Active")
-    local cx = Menu.hidden.logs_x:get()
-    local cy = Menu.hidden.logs_y:get()
+    local sc = render.screen_size()
+    local accent = Menu.visuals.wm_grad1:get()
+    local base_y = Menu.hidden.logs_y:get()
+    if base_y <= 0 then base_y = sc.y - 112 end
+    local center_x = Menu.hidden.logs_x:get()
+    if center_x <= 0 then center_x = sc.x * 0.5 end
 
-    for i, item in ipairs(self.logs) do
-        local age = now - item.t
-        local alpha = not (age >= 0.15) and (age / 0.15) or (age > 2.9 and math.max(0, (3.2 - age) / 0.3) or 1)
-        local a255 = math.floor(255 * alpha)
-        if a255 > 4 then
-            local tw = render.measure_text(Core.fonts.consolas_sm, nil, item.text).x
-            local tag_w = render.measure_text(Core.fonts.consolas_bold, nil, item.tag).x + 12
-            local w, h = tw + tag_w + 34, 26
-            local px = cx - w * 0.5
+    local shown = math.min(3, #self.logs)
+    for i = 1, shown do
+        local item = self.logs[i]
+        local age = item.age or 0
+        local fade_in = math.min(1, age / 0.18)
+        local fade_out = age > 2.65 and math.max(0, (3.2 - age) / 0.55) or 1
+        local alpha = fade_in * fade_out
+        if alpha > 0.01 then
+            local text_w = render.measure_text(Core.fonts.consolas_sm, nil, item.text).x
+            local tag_w = render.measure_text(Core.fonts.consolas_bold, nil, item.tag).x
+            local w, h = text_w + tag_w + 55, 30
+            local x = center_x - w * 0.5
+            local y = base_y + (i - 1) * 37 + (1 - fade_in) * 12
             if i == 1 then
-                local p = DragSystem:handle("logs_drag", vector(px, cy), vector(w, h))
-                px = p.x
-                cy = p.y
-                Menu.hidden.logs_x:set(px + w * 0.5)
-                Menu.hidden.logs_y:set(cy)
+                local p = DragSystem:handle("logs_drag", vector(x, y), vector(w, h))
+                center_x, base_y = p.x + w * 0.5, p.y
+                Menu.hidden.logs_x:set(center_x)
+                Menu.hidden.logs_y:set(base_y)
+                x, y = p.x, p.y
             end
-            render.shadow(vector(px, cy), vector(px + w, cy + h), color(0, 0, 0, math.floor(110 * alpha)), 16, 0, 5)
-            render.rect(vector(px, cy), vector(px + w, cy + h), color(12, 15, 21, math.floor(225 * alpha)), 5)
-            render.rect_outline(vector(px, cy), vector(px + w, cy + h), color(65, 76, 92, math.floor(180 * alpha)), 1, 5)
-            render.rect(vector(px + 1, cy + 1), vector(px + 2, cy + h - 1), color(item.color.r, item.color.g, item.color.b, a255), 1)
-            render.rect(vector(px + 7, cy + 5), vector(px + 7 + tag_w, cy + 21), color(item.color.r, item.color.g, item.color.b, math.floor(35 * alpha)), 3)
-            render.text(Core.fonts.consolas_bold, vector(px + 13, cy + 8), color(item.color.r, item.color.g, item.color.b, a255), nil, item.tag)
-            render.text(Core.fonts.consolas_sm, vector(px + 17 + tag_w, cy + 8), color(235, 239, 246, a255), nil, item.text)
+            local a = math.floor(245 * alpha)
+            local c = item.color or accent
+            render.shadow(vector(x, y), vector(x + w, y + h), color(0, 0, 0, math.floor(130 * alpha)), 18, 0, 5)
+            render.rect(vector(x, y), vector(x + w, y + h), color(11, 14, 20, math.floor(238 * alpha)), 5)
+            render.rect_outline(vector(x, y), vector(x + w, y + h), color(95, 107, 125, math.floor(170 * alpha)), 1, 5)
+            render.gradient(vector(x + 2, y + 1), vector(x + w - 2, y + 3),
+                color(218, 226, 238, math.floor(180 * alpha)), color(65, 78, 96, math.floor(90 * alpha)),
+                color(218, 226, 238, math.floor(180 * alpha)), color(65, 78, 96, math.floor(90 * alpha)))
+            render.rect(vector(x + 1, y + 5), vector(x + 2, y + h - 5), c:override("a", a), 1)
+            render.text(Core.fonts.consolas_bold, vector(x + 10, y + 9), c:override("a", a), nil, item.tag)
+            render.text(Core.fonts.consolas_sm, vector(x + 19 + tag_w, y + 9), color(233, 238, 246, a), nil, item.text)
             local progress = math.max(0, math.min(1, (3.2 - age) / 3.2))
-            render.rect(vector(px + 6, cy + h - 2), vector(px + 6 + (w - 12) * progress, cy + h - 1), color(item.color.r, item.color.g, item.color.b, math.floor(175 * alpha)), 1)
-            cy = cy + h + 6
+            render.rect(vector(x + 7, y + h - 2), vector(x + 7 + (w - 14) * progress, y + h - 1), c:override("a", math.floor(180 * alpha)), 1)
         end
     end
 end
